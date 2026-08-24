@@ -1,5 +1,8 @@
 // src/auth/token-manager.ts
 import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import logger from '../utils/logger';
 
 /**
@@ -14,19 +17,79 @@ class TokenManager {
   private tokens: Map<string, string> = new Map();
   private tokenExpirations: Map<string, number> = new Map();
   private cleanupInterval: NodeJS.Timeout | null = null;
+  private tokenStorePath: string;
 
   constructor() {
     // 環境変数から暗号化キーを取得するか、ランダムに生成する
     const keyString = process.env.TOKEN_ENCRYPTION_KEY || 
       crypto.randomBytes(32).toString('hex');
     this.encryptionKey = Buffer.from(keyString, 'hex');
+    this.tokenStorePath = process.env.TOKEN_STORE_PATH || path.join(os.homedir(), '.config', 'google-calendar-mcp', 'tokens.json');
 
     if (typeof logger.info === 'function') {
       logger.info('TokenManager initialized with secure encryption');
     }
 
+    this.loadFromDisk();
+
     // 定期的に期限切れトークンをクリーンアップ
     this.cleanupInterval = setInterval(this.cleanupExpiredTokens.bind(this), 60 * 60 * 1000); // 1時間ごと
+  }
+
+  private loadFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.tokenStorePath)) {
+        return;
+      }
+
+      const raw = fs.readFileSync(this.tokenStorePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        tokens?: Record<string, string>;
+        expirations?: Record<string, number>;
+      };
+
+      const now = Date.now();
+      for (const [userId, tokenData] of Object.entries(parsed.tokens || {})) {
+        const expiry = (parsed.expirations || {})[userId];
+        if (expiry && expiry < now) {
+          continue;
+        }
+        this.tokens.set(userId, tokenData);
+        if (expiry) {
+          this.tokenExpirations.set(userId, expiry);
+        }
+      }
+
+      if (typeof logger.info === 'function') {
+        logger.info(`Loaded ${this.tokens.size} token entries from disk`);
+      }
+    } catch (err: unknown) {
+      const error = err as Error;
+      if (typeof logger.warn === 'function') {
+        logger.warn('Failed to load token store from disk', { error: error.message });
+      }
+    }
+  }
+
+  private persistToDisk(): void {
+    try {
+      const dir = path.dirname(this.tokenStorePath);
+      fs.mkdirSync(dir, { recursive: true });
+
+      const tokensObj = Object.fromEntries(this.tokens.entries());
+      const expirationsObj = Object.fromEntries(this.tokenExpirations.entries());
+
+      fs.writeFileSync(
+        this.tokenStorePath,
+        JSON.stringify({ tokens: tokensObj, expirations: expirationsObj }, null, 2),
+        { encoding: 'utf8', mode: 0o600 }
+      );
+    } catch (err: unknown) {
+      const error = err as Error;
+      if (typeof logger.warn === 'function') {
+        logger.warn('Failed to persist token store to disk', { error: error.message });
+      }
+    }
   }
 
   /**
@@ -54,6 +117,7 @@ class TokenManager {
       // 有効期限を設定
       const expiryTime = Date.now() + expiresIn;
       this.tokenExpirations.set(userId, expiryTime);
+      this.persistToDisk();
 
       if (typeof logger.debug === 'function') {
         logger.debug(`Token stored for user: ${userId}, expires: ${new Date(expiryTime).toISOString()}`);
@@ -124,6 +188,7 @@ class TokenManager {
   public removeToken(userId: string): void {
     this.tokens.delete(userId);
     this.tokenExpirations.delete(userId);
+    this.persistToDisk();
     if (typeof logger.debug === 'function') {
       logger.debug(`Token removed for user: ${userId}`);
     }
@@ -144,6 +209,7 @@ class TokenManager {
     }
 
     if (expiredCount > 0) {
+      this.persistToDisk();
       if (typeof logger.info === 'function') {
         logger.info(`Cleaned up ${expiredCount} expired tokens`);
       }

@@ -8,10 +8,10 @@ import config from '../config/config';
 
 // Type definitions for Google OAuth tokens and user
 interface GoogleTokens {
-  token: string;
-  expires_in: number;
-  refresh_token?: string;
+  token?: string;
   access_token?: string;
+  expires_in?: number;
+  refresh_token?: string;
 }
 
 interface GoogleUser {
@@ -49,6 +49,7 @@ export class OAuthHandler {
       googleAuth({
         client_id: config.google.clientId,
         client_secret: config.google.clientSecret,
+        redirect_uri: config.google.redirectUri,
         scope: ['https://www.googleapis.com/auth/calendar'],
         prompt: 'consent',
         access_type: 'offline'
@@ -59,25 +60,30 @@ export class OAuthHandler {
     this.app.get('/auth/google', async (c) => {
       try {
         const token = c.get('token') as GoogleTokens;
-        const user = c.get('user-google') as GoogleUser;
-        
-        if (!token || !user) {
+        const user = c.get('user-google') as GoogleUser | undefined;
+        const refreshTokenData = c.get('refresh-token') as { token?: string } | undefined;
+
+        if (!token) {
           throw new AppError(ErrorCode.AUTHENTICATION_ERROR, 'Failed to get authentication tokens');
         }
 
         // Store tokens using existing token manager
         const userId = 'default-user';
         
-        // In @hono/oauth-providers, the token contains the access token
-        if (token.token) {
+        // In @hono/oauth-providers, access token is usually in c.get('token').token
+        const accessToken = token.token || token.access_token;
+        if (accessToken) {
           const expiresIn = token.expires_in ? token.expires_in * 1000 : 3600 * 1000;
-          tokenManager.storeToken(`${userId}_access`, token.token, expiresIn);
+          tokenManager.storeToken(`${userId}_access`, accessToken, expiresIn);
           logger.debug('Stored access token', { userId, expiresIn });
+        } else {
+          throw new AppError(ErrorCode.AUTHENTICATION_ERROR, 'OAuth callback did not include an access token');
         }
 
-        // Check if there's a refresh token in the response
-        if (token.refresh_token) {
-          tokenManager.storeToken(userId, token.refresh_token);
+        // Refresh token may appear either on token object or refresh-token context key
+        const refreshToken = token.refresh_token || refreshTokenData?.token;
+        if (refreshToken) {
+          tokenManager.storeToken(userId, refreshToken);
           logger.info('Successfully obtained and stored refresh token', { userId });
         } else {
           logger.warn('No refresh token in the response - need to check Google OAuth configuration', { userId });
@@ -85,7 +91,7 @@ export class OAuthHandler {
 
         // Resolve authentication promise if waiting
         if (this.authPromise) {
-          this.authPromise = Promise.resolve({ user, tokens: token });
+          this.authPromise = Promise.resolve({ user: (user || {} as GoogleUser), tokens: token });
         }
 
         return c.html(`

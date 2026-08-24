@@ -111,7 +111,7 @@ class ValidatedConfigManager {
       google: {
         clientId: env.GOOGLE_CLIENT_ID,
         clientSecret: env.GOOGLE_CLIENT_SECRET,
-        redirectUri: env.GOOGLE_REDIRECT_URI || `http://${authHost}:${authPort}/oauth2callback`,
+        redirectUri: env.GOOGLE_REDIRECT_URI || `http://${authHost}:${authPort}/auth/google`,
         scopes: SCOPES,
       },
       server: {
@@ -153,7 +153,7 @@ class ValidatedConfigManager {
       google: {
         clientId,
         clientSecret,
-        redirectUri: process.env.GOOGLE_REDIRECT_URI || `http://localhost:4153/oauth2callback`,
+        redirectUri: process.env.GOOGLE_REDIRECT_URI || `http://localhost:4153/auth/google`,
         scopes: SCOPES,
       },
       server: {

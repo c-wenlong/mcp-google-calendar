@@ -15,7 +15,10 @@ const GoogleConfigSchema = z.object({
     .refine(val => val !== 'dummy-client-secret', 'Google Client Secret must be a valid value, not dummy'),
   redirectUri: z.string()
     .url('Google Redirect URI must be a valid URL')
-    .refine(val => val.includes('/oauth2callback'), 'Redirect URI must include /oauth2callback endpoint'),
+    .refine(
+      val => val.includes('/oauth2callback') || val.includes('/auth/google'),
+      'Redirect URI must include /oauth2callback or /auth/google endpoint'
+    ),
   scopes: z.array(z.string().url('Scope must be a valid URL'))
     .min(1, 'At least one scope is required')
 });
@@ -86,7 +89,8 @@ export const EnvironmentSchema = z.object({
   SANITIZE_LOGS: z.enum(['true', 'false']).optional(),
   LOG_LEVEL: z.enum(['error', 'warn', 'info', 'debug']).optional(),
   REDACT_SENSITIVE_DATA: z.enum(['true', 'false']).optional(),
-  TOKEN_ENCRYPTION_KEY: z.string().optional()
+  TOKEN_ENCRYPTION_KEY: z.string().optional(),
+  TOKEN_STORE_PATH: z.string().optional()
 });
 
 // Type exports for TypeScript
